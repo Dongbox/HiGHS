@@ -347,6 +347,9 @@ void HighsMipSolverData::startAnalyticCenterComputation(
   taskGroup.spawn([&]() {
     // first check if the analytic centre computation should be cancelled, e.g.
     // due to early return in the root node evaluation
+    if (mipsolver.options_mip_->time_limit < kHighsInf &&
+        mipsolver.timer_.read() >= mipsolver.options_mip_->time_limit)
+      return;
     Highs ipm;
     ipm.setOptionValue("output_flag", false);
     const std::vector<double>& sol = ipm.getSolution().col_value;
@@ -393,6 +396,14 @@ void HighsMipSolverData::startAnalyticCenterComputation(
       fflush(stdout);
       exit(1);
     }
+    // This task can start much later than spawn() with one scheduler thread.
+    // Set its allowance immediately before solving, after model preparation.
+    if (mipsolver.options_mip_->time_limit < kHighsInf) {
+      const double remaining =
+          mipsolver.options_mip_->time_limit - mipsolver.timer_.read();
+      if (remaining <= 0.0) return;
+      ipm.setOptionValue("time_limit", remaining);
+    }
     const bool ipm_logging = false;
     if (ipm_logging) {
       bool output_flag;
@@ -409,6 +420,9 @@ void HighsMipSolverData::startAnalyticCenterComputation(
           "In HighsMipSolverData::startAnalyticCenterComputation HiPO has "
           "failed to get a solution: status = %s Try IPX\n",
           ipm.modelStatusToString(ipm.getModelStatus()).c_str());
+      if (mipsolver.options_mip_->time_limit < kHighsInf &&
+          mipsolver.timer_.read() >= mipsolver.options_mip_->time_limit)
+        return;
       // HiPO has failed to get a solution, so try IPX
       ipm.setOptionValue("solver", kIpxString);
       ipm.run();

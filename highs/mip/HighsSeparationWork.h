@@ -25,6 +25,8 @@ inline bool highsSeparationStopRequested(const HighsMipSolver& mip) {
   return mip.mipdata_->checkLimits();
 }
 
+#define HIGHS_HAS_HEURISTIC_LIMITS 1
+
 // Poll by elementary work, rather than only once per potentially very large
 // aggregated row. Once stopped, never resume a partly generated cut.
 class HighsSeparationPoller {

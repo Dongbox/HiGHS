@@ -18,6 +18,7 @@
 #include "mip/HighsDomainChange.h"
 #include "mip/HighsLpRelaxation.h"
 #include "mip/HighsMipSolverData.h"
+#include "mip/HighsSeparationWork.h"
 #include "mip/MipTimer.h"
 #include "util/HighsHash.h"
 #include "util/HighsIntegers.h"
@@ -892,11 +893,15 @@ retry:
 
 bool HighsPrimalHeuristics::tryRoundedPoint(const std::vector<double>& point,
                                             const int solution_source) {
+  if (highsSeparationStopRequested(mipsolver)) return false;
   auto localdom = mipsolver.mipdata_->domain;
   bool integerFeasible = true;
+  HighsSeparationPoller work;
+  const auto stopped = [&] { return highsSeparationStopRequested(mipsolver); };
 
   HighsInt numintcols = intcols.size();
   for (HighsInt i = 0; i != numintcols; ++i) {
+    if (work.stop(stopped)) return false;
     HighsInt col = intcols[i];
     double intval = point[col];
     double rounded;
@@ -986,6 +991,7 @@ bool HighsPrimalHeuristics::linesearchRounding(
   assert(int(point2.size()) == mipsolver.numCol());
 
   while (alpha < 1.0) {
+    if (highsSeparationStopRequested(mipsolver)) return false;
     double nextalpha = 1.0;
     bool reachedpoint2 = true;
     // printf("trying alpha = %g\n", alpha);
@@ -1581,6 +1587,7 @@ void HighsPrimalHeuristics::feasibilityPump() {
 }
 
 void HighsPrimalHeuristics::centralRounding() {
+  if (highsSeparationStopRequested(mipsolver)) return;
   if (mipsolver.mipdata_->analyticCenter.size() !=
       static_cast<size_t>(mipsolver.numCol()))
     return;
