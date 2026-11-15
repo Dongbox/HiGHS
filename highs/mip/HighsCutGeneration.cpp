@@ -17,16 +17,19 @@
 #include "util/HighsIntegers.h"
 
 HighsCutGeneration::HighsCutGeneration(const HighsLpRelaxation& lpRelaxation,
-                                       HighsCutPool& cutpool)
+                                       HighsCutPool& cutpool,
+                                       HighsSeparationBudget* budget)
     : lpRelaxation(lpRelaxation),
       cutpool(cutpool),
       randgen(lpRelaxation.getMipSolver().options_mip_->random_seed +
               lpRelaxation.getNumLpIterations() + cutpool.getNumCuts()),
       feastol(lpRelaxation.getMipSolver().mipdata_->feastol),
-      epsilon(lpRelaxation.getMipSolver().mipdata_->epsilon) {}
+      epsilon(lpRelaxation.getMipSolver().mipdata_->epsilon),
+      separation_budget_(budget) {}
 
 bool HighsCutGeneration::stopSeparation() {
   separation_stopped_ = separation_stopped_ ||
+      (separation_budget_ && separation_budget_->exhausted()) ||
       highsSeparationStopRequested(lpRelaxation.getMipSolver());
   return separation_stopped_;
 }
@@ -520,7 +523,13 @@ bool HighsCutGeneration::cmirCutGenerationHeuristic(double minEfficacy,
   using std::sqrt;
 
   HighsSeparationPoller work;
-  const auto stopped = [&] { return stopSeparation(); };
+  const auto stopped = [&] {
+    if (separation_budget_ && separation_budget_->nextBlock()) {
+      separation_stopped_ = true;
+      return true;
+    }
+    return stopSeparation();
+  };
 
   // initialize indicators
   integralSupport = false;

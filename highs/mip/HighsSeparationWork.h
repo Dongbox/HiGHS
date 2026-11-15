@@ -25,13 +25,45 @@ inline bool highsSeparationStopRequested(const HighsMipSolver& mip) {
   return mip.mipdata_->checkLimits();
 }
 
+#define HIGHS_HAS_PATH_WORK_QUOTA 1
 #define HIGHS_HAS_HEURISTIC_LIMITS 1
+
+inline constexpr std::uint32_t kHighsSeparationWorkPerPoll = 1024;
+
+// Each reservation covers at most one poll block. The last partial block of
+// every CMIR call is deliberately charged in full. This is a conservative work
+// account, not a wall-clock estimate or a proof about the generated cuts.
+class HighsSeparationBudget {
+ public:
+  explicit HighsSeparationBudget(std::uint64_t limit = 0)
+      : limit_(limit), remaining_(limit) {}
+
+  bool nextBlock() {
+    if (limit_ == 0) return false;
+    if (yielded_) return true;
+    if (remaining_ < kHighsSeparationWorkPerPoll) {
+      yielded_ = true;
+      return true;
+    }
+    remaining_ -= kHighsSeparationWorkPerPoll;
+    return false;
+  }
+  bool exhausted() const { return yielded_; }
+  bool enabled() const { return limit_ != 0; }
+  std::uint64_t limit() const { return limit_; }
+  std::uint64_t reserved() const { return limit_ - remaining_; }
+
+ private:
+  const std::uint64_t limit_;
+  std::uint64_t remaining_;
+  bool yielded_ = false;
+};
 
 // Poll by elementary work, rather than only once per potentially very large
 // aggregated row. Once stopped, never resume a partly generated cut.
 class HighsSeparationPoller {
  public:
-  static constexpr std::uint32_t kWorkPerPoll = 1024;
+  static constexpr std::uint32_t kWorkPerPoll = kHighsSeparationWorkPerPoll;
 
   template <class StopPredicate>
   bool stop(StopPredicate&& predicate) {

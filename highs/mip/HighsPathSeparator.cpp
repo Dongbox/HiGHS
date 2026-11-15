@@ -16,6 +16,7 @@
 #include "mip/HighsMipSolverData.h"
 #include "mip/HighsTransformedLp.h"
 #include "mip/HighsSeparationWork.h"
+#include "io/HighsIO.h"
 
 enum class RowType : int8_t {
   kUnusuable = -2,
@@ -32,12 +33,29 @@ void HighsPathSeparator::separateLpSolution(HighsLpRelaxation& lpRelaxation,
   const HighsLp& lp = lpRelaxation.getLp();
   const HighsSolution& lpSolution = lpRelaxation.getSolution();
 
+  const HighsInt work_limit = mip.options_mip_->mip_path_cut_work_limit;
+  HighsSeparationBudget budget(static_cast<std::uint64_t>(work_limit));
+  struct WorkReport {
+    const HighsMipSolver& mip;
+    const HighsSeparationBudget& budget;
+    const HighsInt& next_row;
+    ~WorkReport() {
+      if (!budget.enabled() || mip.options_mip_->threads != 1) return;
+      highsLogDev(mip.options_mip_->log_options, HighsLogType::kInfo,
+                  "Path CMIR quota: reserved=%llu limit=%llu yielded=%d next_row=%lld\n",
+                  static_cast<unsigned long long>(budget.reserved()),
+                  static_cast<unsigned long long>(budget.limit()),
+                  int(budget.exhausted()), static_cast<long long>(next_row));
+    }
+  } report{mip, budget, next_start_row_};
   struct AggregationCleanup {
     HighsLpAggregator& aggregator;
     ~AggregationCleanup() { aggregator.clear(); }
   } cleanup{lpAggregator};
   HighsSeparationPoller work;
-  const auto stopped = [&] { return highsSeparationStopRequested(mip); };
+  const auto stopped = [&] {
+    return budget.exhausted() || highsSeparationStopRequested(mip);
+  };
 
   std::vector<RowType> rowtype;
   rowtype.resize(lp.num_row_);
@@ -178,7 +196,8 @@ void HighsPathSeparator::separateLpSolution(HighsLpRelaxation& lpRelaxation,
     colOutArcs[col].second = outArcRows.size();
   }
 
-  HighsCutGeneration cutGen(lpRelaxation, cutpool);
+  HighsCutGeneration cutGen(lpRelaxation, cutpool,
+                            budget.enabled() ? &budget : nullptr);
   std::vector<HighsInt> baseRowInds;
   std::vector<double> baseRowVals;
   constexpr HighsInt maxPathLen = 6;
@@ -186,8 +205,18 @@ void HighsPathSeparator::separateLpSolution(HighsLpRelaxation& lpRelaxation,
   std::vector<std::pair<std::vector<HighsInt>, std::vector<double>>>
       aggregatedPath;
   std::array<double, 2> scales;
-  for (HighsInt i = 0; i != lp.num_row_; ++i) {
+  // Resume at the next start row when a previous call yielded. LP row indices
+  // may change as cuts age; reduce the cursor to this call's row domain. A
+  // complete pass covers every row once; disabled quotas use the original order.
+  const HighsInt start_row = budget.enabled() && lp.num_row_ > 0
+                                 ? next_start_row_ % lp.num_row_
+                                 : 0;
+  for (HighsInt offset = 0; offset != lp.num_row_; ++offset) {
     if (work.stop(stopped)) return;
+    const HighsInt i = offset < lp.num_row_ - start_row
+                           ? start_row + offset
+                           : offset - (lp.num_row_ - start_row);
+    if (budget.enabled()) next_start_row_ = i + 1 == lp.num_row_ ? 0 : i + 1;
     switch (rowtype[i]) {
       case RowType::kUnusuable:
         continue;
@@ -373,6 +402,7 @@ void HighsPathSeparator::separateLpSolution(HighsLpRelaxation& lpRelaxation,
         // generate cut
         double rhs = 0;
         success = cutGen.generateCut(transLp, baseRowInds, baseRowVals, rhs);
+        if (budget.exhausted()) return;
 
         lpAggregator.getCurrentAggregation(baseRowInds, baseRowVals, true);
         if (!aggregatedPath.empty() || bestOutArcCol != -1 ||
@@ -382,6 +412,7 @@ void HighsPathSeparator::separateLpSolution(HighsLpRelaxation& lpRelaxation,
         // generate reverse cut
         rhs = 0;
         success |= cutGen.generateCut(transLp, baseRowInds, baseRowVals, rhs);
+        if (budget.exhausted()) return;
 
         if (success || (bestOutArcCol == -1 && bestInArcCol == -1)) break;
 

@@ -25,6 +25,7 @@ class HighsLpRelaxation;
 class HighsTransformedLp;
 class HighsCutPool;
 class HighsDomain;
+class HighsSeparationBudget;
 
 /// Helper class to compute single-row relaxations from the current LP
 /// relaxation by substituting bounds and aggregating rows
@@ -59,6 +60,7 @@ class HighsCutGeneration {
   std::vector<uint8_t> tmpComplementation;
   std::vector<double> tmpSolval;
 
+  HighsSeparationBudget* separation_budget_;
   bool separation_stopped_ = false;
   bool stopSeparation();
 
@@ -95,7 +97,8 @@ class HighsCutGeneration {
 
  public:
   HighsCutGeneration(const HighsLpRelaxation& lpRelaxation,
-                     HighsCutPool& cutpool);
+                     HighsCutPool& cutpool,
+                     HighsSeparationBudget* budget = nullptr);
 
   /// separates the LP solution for the given single row relaxation
   bool generateCut(HighsTransformedLp& transLp, std::vector<HighsInt>& inds,
