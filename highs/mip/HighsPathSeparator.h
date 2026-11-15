@@ -23,6 +23,7 @@
 class HighsPathSeparator : public HighsSeparator {
  private:
   HighsRandom randgen;
+  HighsInt next_start_row_ = 0;
 
  public:
   void separateLpSolution(HighsLpRelaxation& lpRelaxation,
