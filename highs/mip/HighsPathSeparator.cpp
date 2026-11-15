@@ -15,6 +15,7 @@
 #include "mip/HighsLpRelaxation.h"
 #include "mip/HighsMipSolverData.h"
 #include "mip/HighsTransformedLp.h"
+#include "mip/HighsSeparationWork.h"
 
 enum class RowType : int8_t {
   kUnusuable = -2,
@@ -31,9 +32,17 @@ void HighsPathSeparator::separateLpSolution(HighsLpRelaxation& lpRelaxation,
   const HighsLp& lp = lpRelaxation.getLp();
   const HighsSolution& lpSolution = lpRelaxation.getSolution();
 
+  struct AggregationCleanup {
+    HighsLpAggregator& aggregator;
+    ~AggregationCleanup() { aggregator.clear(); }
+  } cleanup{lpAggregator};
+  HighsSeparationPoller work;
+  const auto stopped = [&] { return highsSeparationStopRequested(mip); };
+
   std::vector<RowType> rowtype;
   rowtype.resize(lp.num_row_);
   for (HighsInt i = 0; i != lp.num_row_; ++i) {
+    if (work.stop(stopped)) return;
     if (lp.row_lower_[i] == lp.row_upper_[i]) {
       rowtype[i] = RowType::kEq;
       continue;
@@ -61,6 +70,7 @@ void HighsPathSeparator::separateLpSolution(HighsLpRelaxation& lpRelaxation,
 
   size_t maxAggrRowSize = 0;
   for (HighsInt col : mip.mipdata_->continuous_cols) {
+    if (work.stop(stopped)) return;
     if (transLp.boundDistance(col) == 0.0) continue;
 
     maxAggrRowSize += lp.a_matrix_.start_[col + 1] - lp.a_matrix_.start_[col];
@@ -77,6 +87,7 @@ void HighsPathSeparator::separateLpSolution(HighsLpRelaxation& lpRelaxation,
   // rows so that we can always substitute such columns away using this equation
   // and block the equation from being used as a start row
   for (HighsInt i = 0; i != lp.num_row_; ++i) {
+    if (work.stop(stopped)) return;
     if (rowtype[i] != RowType::kEq || numContinuous[i] != 1) continue;
 
     HighsInt len;
@@ -88,6 +99,7 @@ void HighsPathSeparator::separateLpSolution(HighsLpRelaxation& lpRelaxation,
     HighsInt col = -1;
     double val = 0.0;
     for (HighsInt j = 0; j != len; ++j) {
+      if (work.stop(stopped)) return;
       if (mip.variableType(rowinds[j]) != HighsVarType::kContinuous) continue;
       if (transLp.boundDistance(rowinds[j]) == 0.0) continue;
       col = rowinds[j];
@@ -126,6 +138,7 @@ void HighsPathSeparator::separateLpSolution(HighsLpRelaxation& lpRelaxation,
   std::vector<std::pair<HighsInt, HighsInt>> colOutArcs(lp.num_col_);
 
   for (HighsInt col : mip.mipdata_->continuous_cols) {
+    if (work.stop(stopped)) return;
     if (transLp.boundDistance(col) == 0.0) continue;
     if (colSubstitutions[col].first != -1) continue;
 
@@ -133,6 +146,7 @@ void HighsPathSeparator::separateLpSolution(HighsLpRelaxation& lpRelaxation,
     colOutArcs[col].first = outArcRows.size();
     for (HighsInt i = lp.a_matrix_.start_[col];
          i != lp.a_matrix_.start_[col + 1]; ++i) {
+      if (work.stop(stopped)) return;
       switch (rowtype[lp.a_matrix_.index_[i]]) {
         case RowType::kUnusuable:
           continue;
@@ -173,6 +187,7 @@ void HighsPathSeparator::separateLpSolution(HighsLpRelaxation& lpRelaxation,
       aggregatedPath;
   std::array<double, 2> scales;
   for (HighsInt i = 0; i != lp.num_row_; ++i) {
+    if (work.stop(stopped)) return;
     switch (rowtype[i]) {
       case RowType::kUnusuable:
         continue;
@@ -200,6 +215,7 @@ void HighsPathSeparator::separateLpSolution(HighsLpRelaxation& lpRelaxation,
     bool success = false;
 
     for (HighsInt s = 0; s != 2; ++s) {
+      if (work.stop(stopped)) return;
       assert(lpAggregator.isEmpty());
       lpAggregator.addRow(i, scales[s]);
 
@@ -231,6 +247,7 @@ void HighsPathSeparator::separateLpSolution(HighsLpRelaxation& lpRelaxation,
               if (colArcs[col].second - colArcs[col].first <= currPathLen) {
                 for (HighsInt k = colArcs[col].first; k < colArcs[col].second;
                      ++k) {
+                  if (work.stop(stopped)) return false;
                   if (arcRows[k].first != i) {
                     tryNegatedScale = true;
                     break;
@@ -246,6 +263,7 @@ void HighsPathSeparator::separateLpSolution(HighsLpRelaxation& lpRelaxation,
                 currPathLen) {
               for (HighsInt k = otherColArcs[col].first;
                    k < otherColArcs[col].second; ++k) {
+                if (work.stop(stopped)) return false;
                 if (!isRowInCurrentPath(otherArcRows[k].first)) return false;
               }
               return true;
@@ -270,6 +288,7 @@ void HighsPathSeparator::separateLpSolution(HighsLpRelaxation& lpRelaxation,
 
             for (HighsInt nextRow = arcRow + 1;
                  nextRow < colArcs[bestArcCol].second; ++nextRow) {
+              if (work.stop(stopped)) return false;
               r = arcRows[nextRow].first;
               w = -val / arcRows[nextRow].second;
               if (!isRowInCurrentPath(r) && checkWeight(w)) {
@@ -281,6 +300,7 @@ void HighsPathSeparator::separateLpSolution(HighsLpRelaxation& lpRelaxation,
 
             for (HighsInt nextRow = colArcs[bestArcCol].first; nextRow < arcRow;
                  ++nextRow) {
+              if (work.stop(stopped)) return false;
               r = arcRows[nextRow].first;
               w = -val / arcRows[nextRow].second;
               if (!isRowInCurrentPath(r) && checkWeight(w)) {
@@ -296,6 +316,7 @@ void HighsPathSeparator::separateLpSolution(HighsLpRelaxation& lpRelaxation,
       aggregatedPath.clear();
 
       while (currPathLen != maxPathLen) {
+        if (work.stop(stopped)) return;
         lpAggregator.getCurrentAggregation(baseRowInds, baseRowVals, false);
         HighsInt baseRowLen = baseRowInds.size();
         bool addedSubstitutionRows = false;
@@ -309,6 +330,7 @@ void HighsPathSeparator::separateLpSolution(HighsLpRelaxation& lpRelaxation,
         double inArcColBoundDist = 0.0;
 
         for (HighsInt j = 0; j != baseRowLen; ++j) {
+          if (work.stop(stopped)) return;
           HighsInt col = baseRowInds[j];
           if (col >= lp.num_col_ || transLp.boundDistance(col) == 0.0 ||
               lpRelaxation.isColIntegral(col))
@@ -413,6 +435,7 @@ void HighsPathSeparator::separateLpSolution(HighsLpRelaxation& lpRelaxation,
         double delta = 1.0;
 
         for (HighsInt k = 0; k < pathLen; ++k) {
+          if (work.stop(stopped)) return;
           bool integralPositive = false;
 
           if (!transLp.transform(aggregatedPath[k].second, tmpUpper, tmpSolval,
@@ -437,6 +460,7 @@ void HighsPathSeparator::separateLpSolution(HighsLpRelaxation& lpRelaxation,
 
           HighsInt len = aggregatedPath[k].first.size();
           for (HighsInt j = 0; j < len; ++j) {
+            if (work.stop(stopped)) return;
             HighsInt index = aggregatedPath[k].first[j];
             HighsInt* pos = &indexPos[index];
             if (*pos == 0) {
@@ -472,11 +496,13 @@ void HighsPathSeparator::separateLpSolution(HighsLpRelaxation& lpRelaxation,
           double scale = -1.0 / delta;
 
           for (HighsInt k = 0; k < pathLen; ++k) {
+            if (work.stop(stopped)) return;
             double f = rhs[k] * scale;
             HighsCDouble fDiff = HighsCDouble(f) - fLast;
             HighsInt len = aggregatedPath[k].first.size();
             cutRhs += fDiff;
             for (HighsInt j = 0; j < len; ++j) {
+              if (work.stop(stopped)) return;
               HighsInt i = indexPos[aggregatedPath[k].first[j]] - 1;
               assert(i >= 0);
 
@@ -506,6 +532,7 @@ void HighsPathSeparator::separateLpSolution(HighsLpRelaxation& lpRelaxation,
             if (k > 0) {
               double viol = double(cutRhs);
               for (HighsInt j = 0; j < numInds; ++j) {
+                if (work.stop(stopped)) return;
                 viol -= solval[j] * cutVals[j];
               }
 
@@ -515,10 +542,12 @@ void HighsPathSeparator::separateLpSolution(HighsLpRelaxation& lpRelaxation,
                 scale = -delta;
                 double rhs = double(cutRhs) * scale;
                 for (HighsInt j = 0; j < numInds; ++j) {
+                  if (work.stop(stopped)) return;
                   cutVals[j] *= scale;
                 }
 
                 for (HighsInt j = numInds - 1; j >= 0; --j) {
+                  if (work.stop(stopped)) return;
                   if (std::abs(cutVals[j]) <= mip.mipdata_->epsilon) {
                     --numInds;
                     std::swap(cutVals[j], cutVals[numInds]);

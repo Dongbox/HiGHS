@@ -54,6 +54,9 @@ class HighsCutGeneration {
   std::vector<HighsInt> integerinds;
   std::vector<double> deltas;
 
+  bool separation_stopped_ = false;
+  bool stopSeparation();
+
   bool determineCover(bool lpSol = true);
 
   void separateLiftedKnapsackCover();
