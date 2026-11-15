@@ -975,13 +975,8 @@ bool HighsMipSolver::solutionFeasible(const HighsLp* lp,
 
     const double lower = lp->col_lower_[i];
     const double upper = lp->col_upper_[i];
-    double primal_infeasibility;
-    if (value < lower - mip_feasibility_tolerance) {
-      primal_infeasibility = lower - value;
-    } else if (value > upper + mip_feasibility_tolerance) {
-      primal_infeasibility = value - upper;
-    } else
-      continue;
+    const double primal_infeasibility =
+        std::max(0.0, std::max(lower - value, value - upper));
 
     bound_violation = std::max(bound_violation, primal_infeasibility);
   }
@@ -991,12 +986,20 @@ bool HighsMipSolver::solutionFeasible(const HighsLp* lp,
   // If there are no rows and pass_row_value is nullptr, then
   // row_value_p is also nullptr since row_value is not resized
   if (lp->num_row_ > 0) {
+    // Recompute both original-matrix products. The final KKT check uses
+    // productQuad; the full-precision product also catches cancellation that
+    // rounded individual products can hide. Cached LP row variables alone
+    // are not evidence of feasibility of the returned columns.
     std::vector<double> row_value;
+    std::vector<double> accurate_row_value;
+    std::vector<double> kkt_row_value;
+    calculateRowValuesQuad(*lp, col_value, accurate_row_value);
+    lp->a_matrix_.productQuad(kkt_row_value, col_value);
     if (pass_row_value) {
       if (kAllowDeveloperAssert)
         assert((*pass_row_value).size() == static_cast<size_t>(lp->num_row_));
     } else {
-      calculateRowValuesQuad(*lp, col_value, row_value);
+      row_value = accurate_row_value;
     }
     const double* row_value_p =
         pass_row_value ? (*pass_row_value).data() : row_value.data();
@@ -1007,13 +1010,10 @@ bool HighsMipSolver::solutionFeasible(const HighsLp* lp,
       const double lower = lp->row_lower_[i];
       const double upper = lp->row_upper_[i];
 
-      double primal_infeasibility;
-      if (value < lower - mip_feasibility_tolerance) {
-        primal_infeasibility = lower - value;
-      } else if (value > upper + mip_feasibility_tolerance) {
-        primal_infeasibility = value - upper;
-      } else
-        continue;
+      const double primal_infeasibility = std::max(
+          {0.0, lower - value, value - upper,
+           lower - accurate_row_value[i], accurate_row_value[i] - upper,
+           lower - kkt_row_value[i], kkt_row_value[i] - upper});
 
       row_violation = std::max(row_violation, primal_infeasibility);
     }

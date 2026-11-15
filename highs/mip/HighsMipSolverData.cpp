@@ -447,42 +447,9 @@ void HighsMipSolverData::finishAnalyticCenterComputation(
     fflush(stdout);
   }
   analyticCenterComputed = true;
-  if (analyticCenterStatus == HighsModelStatus::kOptimal) {
-    HighsInt nfixed = 0;
-    HighsInt nintfixed = 0;
-    for (HighsInt i = 0; i != mipsolver.numCol(); ++i) {
-      double boundRange = mipsolver.mipdata_->domain.col_upper_[i] -
-                          mipsolver.mipdata_->domain.col_lower_[i];
-      if (boundRange == 0.0) continue;
+  // A numerical analytic centre is a heuristic hint, not a certificate that
+  // a column at a bound is fixed in every feasible solution.
 
-      double tolerance =
-          mipsolver.mipdata_->feastol * std::min(boundRange, 1.0);
-
-      if (analyticCenter[i] <= mipsolver.model_->col_lower_[i] + tolerance) {
-        mipsolver.mipdata_->domain.changeBound(
-            HighsBoundType::kUpper, i, mipsolver.model_->col_lower_[i],
-            HighsDomain::Reason::unspecified());
-        if (mipsolver.mipdata_->domain.infeasible()) return;
-        ++nfixed;
-        if (mipsolver.variableType(i) == HighsVarType::kInteger) ++nintfixed;
-      } else if (analyticCenter[i] >=
-                 mipsolver.model_->col_upper_[i] - tolerance) {
-        mipsolver.mipdata_->domain.changeBound(
-            HighsBoundType::kLower, i, mipsolver.model_->col_upper_[i],
-            HighsDomain::Reason::unspecified());
-        if (mipsolver.mipdata_->domain.infeasible()) return;
-        ++nfixed;
-        if (mipsolver.variableType(i) == HighsVarType::kInteger) ++nintfixed;
-      }
-    }
-    if (nfixed > 0)
-      highsLogDev(mipsolver.options_mip_->log_options, HighsLogType::kInfo,
-                  "Fixing %d columns (%d integers) sitting at bound at "
-                  "analytic center\n",
-                  int(nfixed), int(nintfixed));
-    mipsolver.mipdata_->domain.propagate();
-    if (mipsolver.mipdata_->domain.infeasible()) return;
-  }
 }
 
 void HighsMipSolverData::startSymmetryDetection(
@@ -1170,7 +1137,7 @@ try_again:
     // tolerance not set to smaller tolerance as in
     // HighsLpRelaxationconstructor.
     double mip_primal_feasibility_tolerance =
-        mipsolver.options_mip_->mip_feasibility_tolerance;
+        std::min(mipsolver.options_mip_->mip_feasibility_tolerance, 1e-10);
     tmpSolver.setOptionValue("primal_feasibility_tolerance",
                              mip_primal_feasibility_tolerance);
     // check if only root presolve is allowed
@@ -1181,9 +1148,6 @@ try_again:
     tmpSolver.passModel(std::move(fixedModel));
     // Until a good decision can be made on whether to use simplex,
     // HiPO or IPX to solve an LP without a basis, use simplex
-    printf(
-        "HighsMipSolverData::transformNewIntegerFeasibleSolution "
-        "tmpSolver.run();\n");
     tmpSolver.setOptionValue("solver", kSimplexString);
     tmpSolver.run();
     if (!mipsolver.submip) {
@@ -1197,13 +1161,18 @@ try_again:
       mipsolver.analysis_.mipTimerUpdate(sub_solver_call_time, valid_basis,
                                          use_presolve, analytic_centre);
     }
-    this->total_repair_lp_iterations =
+    this->total_repair_lp_iterations +=
         tmpSolver.getInfo().simplex_iteration_count;
     if (tmpSolver.getInfo().primal_solution_status == kSolutionStatusFeasible) {
-      this->total_repair_lp_feasible++;
-      solution = tmpSolver.getSolution();
-      allow_try_again = false;
-      goto try_again;
+      auto repaired = tmpSolver.getSolution();
+      if (refineMipPrimalSolution(
+              *mipsolver.orig_model_,
+              mipsolver.options_mip_->mip_feasibility_tolerance, repaired)) {
+        this->total_repair_lp_feasible++;
+        solution = std::move(repaired);
+        allow_try_again = false;
+        goto try_again;
+      }
     }
   }
 

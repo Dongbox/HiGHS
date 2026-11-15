@@ -265,6 +265,11 @@ HighsStatus calculateRowValuesQuad(const HighsLp& lp,
 HighsStatus calculateRowValuesQuad(const HighsLp& lp, HighsSolution& solution,
                                    const HighsInt report_row = -1);
 
+// Recompute original rows and refine only movable continuous columns within
+// a bounded floating-point radius. Failed refinements preserve the columns.
+bool refineMipPrimalSolution(const HighsLp& lp, double tolerance,
+                             HighsSolution& solution);
+
 HighsStatus calculateColDualsQuad(const HighsLp& lp, HighsSolution& solution);
 
 bool isColDataNull(const HighsLogOptions& log_options,
