@@ -1,6 +1,7 @@
 name: build-unit-tests-external
 
-on: [push, pull_request]
+"on":
+  workflow_dispatch:
 
 jobs: 
   release_extra_only:

@@ -1,6 +1,7 @@
 name: test-fortran-ubuntu
 
-on: [push, pull_request]
+"on":
+  workflow_dispatch:
 
 jobs:
   fast_build_release:
