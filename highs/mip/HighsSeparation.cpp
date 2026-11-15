@@ -21,6 +21,7 @@
 #include "mip/HighsPathSeparator.h"
 #include "mip/HighsTableauSeparator.h"
 #include "mip/HighsTransformedLp.h"
+#include "mip/HighsSeparationWork.h"
 
 HighsSeparation::HighsSeparation(HighsMipWorker& mipworker)
     : mipworker_(mipworker) {
@@ -138,7 +139,9 @@ HighsInt HighsSeparation::separationRound(HighsDomain& propdomain,
   HighsLpAggregator lpAggregator(*lp);
 
   for (const std::unique_ptr<HighsSeparator>& separator : separators) {
+    if (highsSeparationStopRequested(lp->getMipSolver())) return 0;
     separator->run(*lp, lpAggregator, transLp, mipworker_.getCutPool());
+    if (highsSeparationStopRequested(lp->getMipSolver())) return 0;
     if (mipworker_.getGlobalDomain().infeasible()) {
       status = HighsLpRelaxation::Status::kInfeasible;
       return 0;

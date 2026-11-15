@@ -11,6 +11,7 @@
 #include "mip/HighsDomain.h"
 #include "mip/HighsMipSolverData.h"
 #include "mip/HighsTransformedLp.h"
+#include "mip/HighsSeparationWork.h"
 #include "util/HighsIntegers.h"
 
 HighsCutGeneration::HighsCutGeneration(const HighsLpRelaxation& lpRelaxation,
@@ -21,6 +22,12 @@ HighsCutGeneration::HighsCutGeneration(const HighsLpRelaxation& lpRelaxation,
               lpRelaxation.getNumLpIterations() + cutpool.getNumCuts()),
       feastol(lpRelaxation.getMipSolver().mipdata_->feastol),
       epsilon(lpRelaxation.getMipSolver().mipdata_->epsilon) {}
+
+bool HighsCutGeneration::stopSeparation() {
+  separation_stopped_ = separation_stopped_ ||
+      highsSeparationStopRequested(lpRelaxation.getMipSolver());
+  return separation_stopped_;
+}
 
 bool HighsCutGeneration::determineCover(bool lpSol) {
   if (rhs <= 10 * feastol) return false;
@@ -508,6 +515,9 @@ bool HighsCutGeneration::cmirCutGenerationHeuristic(double minEfficacy,
   using std::max;
   using std::sqrt;
 
+  HighsSeparationPoller work;
+  const auto stopped = [&] { return stopSeparation(); };
+
   // initialize indicators
   integralSupport = false;
   integralCoefficients = false;
@@ -528,6 +538,7 @@ bool HighsCutGeneration::cmirCutGenerationHeuristic(double minEfficacy,
   complementation.resize(rowlen);
 
   for (HighsInt i = 0; i != rowlen; ++i) {
+    if (work.stop(stopped)) return false;
     if (isintegral[i]) {
       integerinds.push_back(i);
 
@@ -568,6 +579,7 @@ bool HighsCutGeneration::cmirCutGenerationHeuristic(double minEfficacy,
   pdqsort(deltas.begin(), deltas.end());
   double curdelta = deltas[0];
   for (size_t i = 1; i < deltas.size(); ++i) {
+    if (work.stop(stopped)) return false;
     if (deltas[i] - curdelta <= 10 * feastol)
       deltas[i] = 0.0;
     else
@@ -579,6 +591,7 @@ bool HighsCutGeneration::cmirCutGenerationHeuristic(double minEfficacy,
   double bestefficacy = minEfficacy;
 
   for (double delta : deltas) {
+    if (work.stop(stopped)) return false;
     double scale = 1.0 / delta;
     double scalrhs = double(rhs) * scale;
     double downrhs = fast_floor(scalrhs);
@@ -593,6 +606,7 @@ bool HighsCutGeneration::cmirCutGenerationHeuristic(double minEfficacy,
     double viol = contscale * continuouscontribution - downrhs;
 
     for (HighsInt j : integerinds) {
+      if (work.stop(stopped)) return false;
       double scalaj = vals[j] * scale;
       double downaj = fast_floor(scalaj + kHighsTiny);
       double fj = scalaj - downaj;
@@ -612,6 +626,7 @@ bool HighsCutGeneration::cmirCutGenerationHeuristic(double minEfficacy,
 
   /* try if multiplying best delta by 2 4 or 8 gives a better efficacy */
   for (HighsInt k = 1; !onlyInitialCMIRScale && k <= 3; ++k) {
+    if (work.stop(stopped)) return false;
     double delta = bestdelta * (1 << k);
     double scale = 1.0 / delta;
     double scalrhs = double(rhs) * scale;
@@ -627,6 +642,7 @@ bool HighsCutGeneration::cmirCutGenerationHeuristic(double minEfficacy,
     double viol = contscale * continuouscontribution - downrhs;
 
     for (HighsInt j : integerinds) {
+      if (work.stop(stopped)) return false;
       double scalaj = vals[j] * scale;
       double downaj = fast_floor(scalaj + kHighsTiny);
       double fj = scalaj - downaj;
@@ -645,6 +661,7 @@ bool HighsCutGeneration::cmirCutGenerationHeuristic(double minEfficacy,
 
   // try to flip complementation of integers to increase efficacy
   for (HighsInt k : integerinds) {
+    if (work.stop(stopped)) return false;
     if (upper[k] == kHighsInf) continue;
     if (solval[k] <= feastol) continue;
 
@@ -672,6 +689,7 @@ bool HighsCutGeneration::cmirCutGenerationHeuristic(double minEfficacy,
     double viol = contscale * continuouscontribution - downrhs;
 
     for (HighsInt j : integerinds) {
+      if (work.stop(stopped)) return false;
       double scalaj = vals[j] * scale;
       double downaj = fast_floor(scalaj + kHighsTiny);
       double fj = scalaj - downaj;
@@ -698,6 +716,7 @@ bool HighsCutGeneration::cmirCutGenerationHeuristic(double minEfficacy,
   integralSupport = true;
   integralCoefficients = false;
   for (HighsInt j = 0; j != rowlen; ++j) {
+    if (work.stop(stopped)) return false;
     if (vals[j] == 0.0) continue;
     if (!isintegral[j]) {
       if (vals[j] > 0.0)
@@ -723,6 +742,7 @@ bool HighsCutGeneration::cmirCutGenerationHeuristic(double minEfficacy,
     double checkviol = -downrhs * bestdelta;
     double checknorm = 0.0;
     for (HighsInt j = 0; j != rowlen; ++j) {
+      if (work.stop(stopped)) return false;
       if (vals[j] == 0.0) continue;
       updateViolationAndNorm(j, vals[j], checkviol, checknorm);
     }
@@ -1059,6 +1079,8 @@ bool HighsCutGeneration::generateCut(HighsTransformedLp& transLp,
                                      std::vector<HighsInt>& inds_,
                                      std::vector<double>& vals_, double& rhs_,
                                      bool onlyInitialCMIRScale) {
+  separation_stopped_ = false;
+  if (stopSeparation()) return false;
 #if 0
   if (vals_.size() > 1) {
     std::vector<HighsInt> indsCheck_ = inds_;
@@ -1454,7 +1476,10 @@ bool HighsCutGeneration::tryGenerateCut(std::vector<HighsInt>& inds_,
   inds = tmpInds.data();
   vals = tmpVals.data();
 
-  if (cmirCutGenerationHeuristic(minMirEfficacy, onlyInitialCMIRScale)) {
+  const bool cmir_success =
+      cmirCutGenerationHeuristic(minMirEfficacy, onlyInitialCMIRScale);
+  if (separation_stopped_) return false;
+  if (cmir_success) {
     // take the cmir cut as it is better
     inds_.swap(tmpInds);
     vals_.swap(tmpVals);

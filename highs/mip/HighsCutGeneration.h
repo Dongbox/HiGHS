@@ -59,6 +59,9 @@ class HighsCutGeneration {
   std::vector<uint8_t> tmpComplementation;
   std::vector<double> tmpSolval;
 
+  bool separation_stopped_ = false;
+  bool stopSeparation();
+
   bool determineCover(bool lpSol = true);
 
   void separateLiftedKnapsackCover();

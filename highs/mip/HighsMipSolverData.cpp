@@ -1826,6 +1826,8 @@ bool HighsMipSolverData::rootSeparationRound(
   total_lp_iterations += tmpLpIters;
   sepa_lp_iterations += tmpLpIters;
 
+  // Stop without treating a cancelled separation as an infeasible root.
+  if (checkLimits()) return true;
   status = evaluateRootLp(worker);
   if (status == HighsLpRelaxation::Status::kInfeasible) return true;
 
