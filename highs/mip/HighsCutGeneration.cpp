@@ -7,6 +7,8 @@
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 #include "mip/HighsCutGeneration.h"
 
+#include <cmath>
+
 #include "../extern/pdqsort/pdqsort.h"
 #include "mip/HighsDomain.h"
 #include "mip/HighsMipSolverData.h"
@@ -506,7 +508,9 @@ bool HighsCutGeneration::separateLiftedMixedIntegerCover() {
   return true;
 }
 
-static double fast_floor(double x) { return (int64_t)x - (x < (int64_t)x); }
+// Use the native floating-point floor rather than two integer conversions.
+// Normalize negative zero to retain the previous finite-input result bits.
+static double fast_floor(double x) { return std::floor(x) + 0.0; }
 
 bool HighsCutGeneration::cmirCutGenerationHeuristic(double minEfficacy,
                                                     bool onlyInitialCMIRScale) {
