@@ -4158,10 +4158,21 @@ HPresolve::Result HPresolve::rowPresolve(HighsPostsolveStack& postsolve_stack,
 
           // set up scalars suggested by Achterberg et al.
           auto setScalars = [&](double minAbsCoef, double maxAbsCoef) {
+            // A quotient rounded above an integer ratio can make outward
+            // coefficient rounding lose an otherwise useful strengthening.
+            // Try its predecessor too, recomputing the RHS with that same
+            // scalar. Never round a coefficient down independently of the RHS.
+            const auto addScalar = [&](double candidate) {
+              if (!(candidate > 0.0) || !std::isfinite(candidate)) return;
+              scalars.emplace(candidate);
+              const double lower = std::nextafter(candidate, 0.0);
+              if (lower > 0.0) scalars.emplace(lower);
+            };
+            addScalar(1.0);
             for (HighsInt t = 1; t <= 5; t++) {
-              scalars.emplace(t / maxAbsCoef);
-              scalars.emplace(t / minAbsCoef);
-              scalars.emplace((2 * t - 1) / (2 * minAbsCoef));
+              addScalar(t / maxAbsCoef);
+              addScalar(t / minAbsCoef);
+              addScalar((2 * t - 1) / (2 * minAbsCoef));
             }
           };
 
